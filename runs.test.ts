@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { Run } from "./github";
-import { ago, commitsOf, elsewhere, lasted, onBranch, stepsOf, titlesOf, wordsFor } from "./runs";
+import { ago, commitsOf, elsewhere, lasted, onBranch, stepsOf, titlesOf, toneOf, wordsFor } from "./runs";
 
 let id = 0;
 const run = (sha: string, name: string, conclusion: string | null, more: Partial<Run> = {}): Run => ({
@@ -44,6 +44,11 @@ test("one that was stopped, or waits, says so", () => {
   expect(words({ status: "completed", conclusion: "cancelled" })).toBe("Cancelled");
   expect(words({ status: "queued" })).toBe("CI running");
   expect(words({ status: "waiting" })).toBe("CI waits for approval");
+});
+
+test("what is still to come looks unlike what was left out", () => {
+  expect(toneOf({ status: "queued", conclusion: null })).toBe("plain");
+  expect(toneOf({ status: "completed", conclusion: "skipped" })).toBe("quiet");
 });
 
 test("other branches show once, and not what is here already", () => {

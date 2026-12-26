@@ -22,7 +22,7 @@ const WAITING = new Set(["queued", "pending", "requested"]);
 /** How a run, a job or a step stands. */
 export function toneOf({ status, conclusion }: Pick<Step, "status" | "conclusion">): PluginTone {
   if (status === "waiting" || conclusion === "action_required") return "warning";
-  if (status !== "completed") return WAITING.has(status) ? "quiet" : "busy";
+  if (status !== "completed") return WAITING.has(status) ? "plain" : "busy";
   if (conclusion === "success") return "good";
   return FAILED.has(conclusion ?? "") ? "bad" : "quiet";
 }
