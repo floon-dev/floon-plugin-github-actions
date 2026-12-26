@@ -12,9 +12,10 @@ accounts = ["github.com"]
 
 author = "floon"
 license = "MIT"
-homepage = "https://floon.dev"
+repository = "https://github.com/floon-dev/floon-plugin-github-actions"
 categories = ["git", "services"]
 icon = "icon.svg"
+images = ["images/window.png", "images/panel.png"]
 
 [[views]]
 id = "runs"

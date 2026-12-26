@@ -56,3 +56,35 @@ test("the test is named, and the indentation shared is gone", () => {
   const said = reason(log("  1 failing", "", "  1) adds up:", "", "     AssertionError: 41", "       at a.js:1"));
   expect(said).toBe("1) adds up:\n   AssertionError: 41\n     at a.js:1");
 });
+
+test("Node's test runner names the test, its place in the repository, and nothing of its own", () => {
+  const said = reason(
+    log(
+      "✔ codes are found (0.43ms)",
+      "✖ the discount comes off before tax (0.91ms)",
+      "✔ every word has to match (1.21ms)",
+      "ℹ fail 1",
+      "",
+      "✖ failing tests:",
+      "",
+      "test at test/discounts.test.ts:12:1",
+      "✖ the discount comes off before tax (0.91ms)",
+      "  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:",
+      "",
+      "  4142 !== 4070",
+      "",
+      "      at TestContext.<anonymous> (file:///home/runner/work/shop/shop/test/discounts.test.ts:14:10)",
+      "      at Test.run (node:internal/test_runner/test:1054:7)",
+      "      at async startSubtest (node:internal/test_runner/harness:296:3)",
+      "##[error]Process completed with exit code 1.",
+    ),
+  );
+  expect(said).toBe(
+    [
+      "the discount comes off before tax",
+      "AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:",
+      "4142 !== 4070",
+      "    at TestContext.<anonymous> (test/discounts.test.ts:14:10)",
+    ].join("\n"),
+  );
+});

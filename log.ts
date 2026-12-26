@@ -15,8 +15,11 @@ const TELLS = [
   /:\d+(:\d+)?: error\b/,
 ];
 
-/** Lines that say nothing about it. */
-const NOISE = /^(##\[|note: run with `RUST_BACKTRACE|error: test failed, to rerun)/;
+/** Lines that say nothing about it: also where a test runner called the test. */
+const NOISE =
+  /^(##\[|note: run with `RUST_BACKTRACE|error: test failed, to rerun|test at \S+:\d+$|\s*at .*(\(|\s)(node:|\S*node_modules\/))/;
+/** After it come the tests that failed, each with why: what is before is all of them. */
+const FAILED_TESTS = /^✖ failing tests:$/;
 /** After these it only says again what failed. */
 const AGAIN = /^(failures:|test result: )/;
 
@@ -27,6 +30,10 @@ function clean(line: string): string {
     .replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "")
     // The test comes first and then the place, not which thread it ran in.
     .replace(/^thread '(.+?)'(?: \(\d+\))? panicked at (.+?):?$/, "$1\n  at $2")
+    // How long a test took is not why it failed.
+    .replace(/^(\s*)✖ (.+) \([\d.]+ms\)$/, "$1$2")
+    // The repository's folder on GitHub's computers.
+    .replace(/(file:\/\/)?\/(home|Users)\/runner\/work\/([^/\s]+)\/\3\//g, "")
     .replaceAll("\t", "  ")
     .trimEnd();
 }
@@ -49,12 +56,14 @@ export function reason(log: string): string | undefined {
   // What the step printed: after what it ran and with which settings.
   const start = lines.lastIndexOf("##[endgroup]", end - 1) + 1;
   const printed = lines.slice(start, end).filter((line) => line.trim() && !NOISE.test(line));
-  const first = printed.findIndex((line) => TELLS.some((tells) => tells.test(line)));
+  const listed = printed.findIndex((line) => FAILED_TESTS.test(line)) + 1;
+  const first = listed || printed.findIndex((line) => TELLS.some((tells) => tells.test(line)));
   // The line before often names the test.
-  const from = first < 0 ? Math.max(0, printed.length - MOST_LINES) : isTitle(printed[first - 1]) ? first - 1 : first;
+  const from = first < 0 ? Math.max(0, printed.length - MOST_LINES) : !listed && isTitle(printed[first - 1]) ? first - 1 : first;
   const again = printed.findIndex((line, at) => at > first && AGAIN.test(line));
   const until = first < 0 || again < 0 ? printed.length : again;
-  const shown = dedented(printed.slice(from, until).join("\n").split("\n").slice(0, MOST_LINES));
+  const all = printed.slice(from, until).join("\n").split("\n").slice(0, MOST_LINES);
+  const shown = listed ? [...dedented(all.slice(0, 1)), ...dedented(all.slice(1))] : dedented(all);
   // That a program ended with an error is known: only what else it says.
   const error = said < 0 ? "" : lines[said]!.slice("##[error]".length);
   if (error && !/^Process completed with exit code/.test(error)) shown.unshift(error);

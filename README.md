@@ -16,6 +16,17 @@ See how your commits do on GitHub Actions without leaving
 - **In a row's menu** (right-click): open it on GitHub, run failed jobs or all
   jobs again, or cancel a run.
 
+## Add it
+
+In floon, open **Plugins › Discover** and choose GitHub Actions. Or in a
+terminal:
+
+```sh
+floon plugin add github-actions
+```
+
+It needs floon 0.4.0 or newer.
+
 ## Nothing to set up
 
 The repository comes from the project's git remotes, and the sign-in is the
