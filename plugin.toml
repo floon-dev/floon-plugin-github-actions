@@ -1,0 +1,29 @@
+id = "github-actions"
+name = "GitHub Actions"
+description = "Shows how your commits do on GitHub Actions, and why one failed"
+version = "0.1.0"
+protocol = 3
+main = "main.ts"
+
+# It sees the projects, their branch and their remotes.
+rights = ["workspace.read", "git.read"]
+# floon asks GitHub with the sign-in git has: no token to type in.
+accounts = ["github.com"]
+
+author = "floon"
+license = "MIT"
+homepage = "https://floon.dev"
+categories = ["git", "services"]
+icon = "icon.svg"
+
+[[views]]
+id = "runs"
+title = "CI"
+place = "panel"
+
+[[settings]]
+id = "notices"
+title = "Notices"
+description = "Say when a workflow fails on the branch you are on, and when it passes again"
+kind = "switch"
+default = true
