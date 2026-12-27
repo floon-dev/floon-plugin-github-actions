@@ -1,11 +1,13 @@
 // GitHub Actions in floon: which repository each project has checked out,
-// and what of it shows as marks and notices. See view.ts for the panel.
+// and what of it shows as marks and notices. See view.ts for the panel, and
+// commands.ts for what the commands answer.
 
 import { floon, type PluginMark, type ProjectId, type Workspace } from "floon";
+import { rerun, status, why } from "./commands";
 import { repositoryAt } from "./github";
 import { type Checkout, Repository } from "./repository";
 import { hasFailed, isRunning, toneOf, wordsFor } from "./runs";
-import { panel } from "./view";
+import { type Folds, panel } from "./view";
 
 const VIEW = "runs";
 /** Commits of a repository that are marked. */
@@ -194,12 +196,31 @@ setInterval(() => {
   }
 }, 5000);
 
-floon.view(VIEW, async ({ project }) => {
+/** For floon before 0.5.0, which keeps nothing for a view. */
+const folds = new Map<ProjectId, Folds>();
+
+floon.view(VIEW, async ({ project, keep }) => {
   // It may be asked before it was told of the projects.
   follow((await floon.now("workspace.changed")).workspace);
   await placed.get(project);
   const at = places.get(project);
   if (!at || "missing" in at) return at?.missing;
   await at.repository.ready;
-  return panel(at.repository, project);
+  const open = (keep as typeof keep | undefined)?.<Folds>(() => new Map()) ?? folds.get(project) ?? new Map();
+  folds.set(project, open);
+  return panel(at.repository, project, open);
 });
+
+for (const [id, answer] of Object.entries({ status, why, rerun })) {
+  floon.command(id, async ({ project }) => {
+    const { workspace } = await floon.now("workspace.changed");
+    const root = workspace.projects.find(({ id }) => id === project)?.root;
+    if (!project || !root) throw new Error("Choose a project first");
+    follow(workspace);
+    // Something may have been committed a moment ago.
+    await place(project, root);
+    const at = places.get(project);
+    if (!at || "missing" in at) throw new Error(at?.missing ?? "Choose a project first");
+    return answer(at.repository, project);
+  });
+}

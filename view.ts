@@ -21,8 +21,18 @@ const MOST_BRANCHES = 8;
 
 const goTo = (address: string): Action => () => ({ open: address });
 
+/** What the user opened and closed, by what it is. */
+export type Folds = Map<string, boolean>;
+
+/** What a panel is of, and what is open in it. */
+interface Panel {
+  repository: Repository;
+  folds: Folds;
+}
+
 /** Says what a project's panel shows. */
-export function panel(repository: Repository, project: string): Shown {
+export function panel(repository: Repository, project: string, folds: Folds): Shown {
+  const at: Panel = { repository, folds };
   const { problem } = repository;
   if (!repository.known) return problem && { type: "text", text: sorry(problem), tone: "warning" };
   const here = repository.here(project);
@@ -34,12 +44,12 @@ export function panel(repository: Repository, project: string): Shown {
     { type: "heading", text: branch },
     {
       type: "list",
-      rows: here.slice(0, MOST_COMMITS).flatMap((commit, at) => ofCommit(repository, commit, commit.title, at === 0)),
+      rows: here.slice(0, MOST_COMMITS).flatMap((commit, index) => ofCommit(at, commit, commit.title, index === 0)),
       empty: none,
     },
     others.length > 0 && [
       { type: "heading", text: "Other branches" },
-      { type: "list", rows: others.flatMap(([name, commit]) => ofCommit(repository, commit, name, false)) },
+      { type: "list", rows: others.flatMap(([name, commit]) => ofCommit(at, commit, name, false)) },
     ],
     !limits.signedIn && {
       type: "text",
@@ -49,7 +59,7 @@ export function panel(repository: Repository, project: string): Shown {
   ];
 }
 
-function sorry(problem: Error): string {
+export function sorry(problem: Error): string {
   if (!(problem instanceof Refused)) return "GitHub cannot be reached";
   if (problem.status !== 404) return problem.message;
   return limits.signedIn
@@ -57,14 +67,18 @@ function sorry(problem: Error): string {
     : "GitHub does not know this repository. If it is private, run `gh auth login` in a terminal.";
 }
 
-/** A row that opens and closes. */
-function fold(repository: Repository, key: string, byItself: boolean): Pick<Row, "action" | "expanded"> {
-  const expanded = repository.isOpen(key, byItself);
-  return { expanded, action: () => void repository.folds.set(key, !expanded) };
+/**
+ * A row that opens and closes. What failed and what runs of the latest commit
+ * is open by itself.
+ */
+function fold({ folds }: Panel, key: string, byItself: boolean): Pick<Row, "action" | "expanded"> {
+  const expanded = folds.get(key) ?? byItself;
+  return { expanded, action: () => void folds.set(key, !expanded) };
 }
 
-function ofCommit(repository: Repository, commit: Commit, title: string, isLatest: boolean): Row[] {
-  const folds = fold(repository, `${title} ${commit.sha}`, isLatest);
+function ofCommit(at: Panel, commit: Commit, title: string, isLatest: boolean): Row[] {
+  const { repository } = at;
+  const folds = fold(at, `${title} ${commit.sha}`, isLatest);
   // A workflow alone says no more than its commit.
   const [only, ...more] = commit.runs;
   const alone = more.length === 0 ? only : undefined;
@@ -79,12 +93,13 @@ function ofCommit(repository: Repository, commit: Commit, title: string, isLates
     },
   };
   if (!folds.expanded) return [row];
-  if (alone) return [row, ...ofJobs(repository, alone, isLatest, 1)];
-  return [row, ...commit.runs.flatMap((run) => ofRun(repository, run, isLatest))];
+  if (alone) return [row, ...ofJobs(at, alone, isLatest, 1)];
+  return [row, ...commit.runs.flatMap((run) => ofRun(at, run, isLatest))];
 }
 
-function ofRun(repository: Repository, run: Run, isLatest: boolean): Row[] {
-  const folds = fold(repository, `run ${run.id}`, isLatest && (hasFailed(run) || run.status === "in_progress"));
+function ofRun(at: Panel, run: Run, isLatest: boolean): Row[] {
+  const { repository } = at;
+  const folds = fold(at, `run ${run.id}`, isLatest && (hasFailed(run) || run.status === "in_progress"));
   const from = run.event === "push" ? "" : ` · ${run.event.replaceAll("_", " ")}`;
   const row: Row = {
     title: run.name + from,
@@ -94,21 +109,23 @@ function ofRun(repository: Repository, run: Run, isLatest: boolean): Row[] {
     ...folds,
     actions: { "Open on GitHub": goTo(run.html_url), ...changes(repository, run) },
   };
-  return folds.expanded ? [row, ...ofJobs(repository, run, isLatest, 2)] : [row];
+  return folds.expanded ? [row, ...ofJobs(at, run, isLatest, 2)] : [row];
 }
 
-function ofJobs(repository: Repository, run: Run, isLatest: boolean, level: number): Row[] {
+function ofJobs(at: Panel, run: Run, isLatest: boolean, level: number): Row[] {
+  const { repository } = at;
   const jobs = repository.jobs(run);
   if (!jobs) return [{ title: "Loading…", level }];
   const titles = titlesOf(jobs);
   const named = jobs.map((job, at) => ({ job, title: titles[at]! }));
   // What failed first; else as the workflow has them.
   named.sort((a, b) => Number(hasFailed(b.job)) - Number(hasFailed(a.job)));
-  return named.flatMap(({ job, title }) => ofJob(repository, job, title, isLatest, level));
+  return named.flatMap(({ job, title }) => ofJob(at, job, title, isLatest, level));
 }
 
-function ofJob(repository: Repository, job: Job, title: string, isLatest: boolean, level: number): Row[] {
-  const folds = fold(repository, `job ${job.id}`, isLatest && (hasFailed(job) || job.status === "in_progress"));
+function ofJob(at: Panel, job: Job, title: string, isLatest: boolean, level: number): Row[] {
+  const { repository } = at;
+  const folds = fold(at, `job ${job.id}`, isLatest && (hasFailed(job) || job.status === "in_progress"));
   const row: Row = {
     title,
     detail: took(job, job.started_at, job.completed_at),

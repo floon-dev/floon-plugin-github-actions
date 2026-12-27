@@ -1,7 +1,7 @@
 id = "github-actions"
 name = "GitHub Actions"
 description = "Shows how your commits do on GitHub Actions, and why one failed"
-version = "0.1.1"
+version = "0.2.0"
 protocol = 3
 main = "main.ts"
 
@@ -21,6 +21,21 @@ images = ["images/window.png", "images/panel.png"]
 id = "runs"
 title = "CI"
 place = "panel"
+
+[[commands]]
+id = "status"
+title = "How the checks of this branch do"
+menus = ["project"]
+
+[[commands]]
+id = "why"
+title = "Why the checks failed"
+menus = ["project"]
+
+[[commands]]
+id = "rerun"
+title = "Run the failed checks again"
+menus = ["project"]
 
 [[settings]]
 id = "notices"

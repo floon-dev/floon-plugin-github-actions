@@ -34,8 +34,6 @@ export class Repository {
   #isReady = (): void => {};
   /** Why it did not the last time. */
   problem?: Refused | Error;
-  /** What the user opened and closed, by what it is. */
-  readonly folds = new Map<string, boolean>();
   /** By project: several may have the same repository checked out. */
   readonly checkouts = new Map<string, Checkout>();
 
@@ -74,6 +72,15 @@ export class Repository {
   expect(): void {
     this.#after = [...AFTER_PUSH];
     this.look();
+  }
+
+  /** Looks, unless it did a moment ago; settles once GitHub answered. */
+  async latest(): Promise<void> {
+    if (this.#looking) return this.#looking;
+    const waits = this.problem instanceof Refused && this.problem.until > Date.now();
+    if (waits || Date.now() - this.#last < APART) return;
+    clearTimeout(this.#timer);
+    return this.#start();
   }
 
   /** The jobs of a run; undefined while they are fetched. */
@@ -124,12 +131,15 @@ export class Repository {
 
   #in(wait: number): void {
     clearTimeout(this.#timer);
-    this.#timer = setTimeout(() => {
-      this.#looking = this.#look().finally(() => {
-        this.#looking = undefined;
-        if (this.checkouts.size) this.#in(this.#wait());
-      });
-    }, wait);
+    this.#timer = setTimeout(() => void this.#start(), wait);
+  }
+
+  #start(): Promise<void> {
+    this.#looking = this.#look().finally(() => {
+      this.#looking = undefined;
+      if (this.checkouts.size) this.#in(this.#wait());
+    });
+    return this.#looking;
   }
 
   async #look(): Promise<void> {
@@ -208,14 +218,6 @@ export class Repository {
   /** The commits of what a project has checked out, the latest first. */
   here(project: string): Commit[] {
     return onBranch(this.commits, this.checkouts.get(project) ?? {});
-  }
-
-  /**
-   * Whether something shows that is part of the user's latest commit, or that
-   * they opened: what failed and what runs is open there by itself.
-   */
-  isOpen(key: string, byItself: boolean): boolean {
-    return this.folds.get(key) ?? byItself;
   }
 }
 

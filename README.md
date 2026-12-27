@@ -27,6 +27,20 @@ floon plugin add github-actions
 
 It needs floon 0.4.0 or newer.
 
+## From the command line
+
+For you and your agents: push, ask how it does, and see why it failed.
+
+```sh
+floon plugin run github-actions status   # how the latest commit of the branch does
+floon plugin run github-actions why      # the jobs that failed, and the lines of their logs that say why
+floon plugin run github-actions rerun    # run what failed again; floon asks you first
+```
+
+They are in a project's menu and in the list (Alt+X) too. With floon 0.5.0 or
+newer, `why` copies what it found, and `floon plugin guide --agents on` has your
+agents know about it.
+
 ## Nothing to set up
 
 The repository comes from the project's git remotes, and the sign-in is the
@@ -57,5 +71,6 @@ bun test
 | `runs.ts` | What the runs mean, by commit |
 | `log.ts` | The lines of a log that say why |
 | `view.ts` | The panel |
+| `commands.ts` | What the commands answer |
 
 MIT licensed.
