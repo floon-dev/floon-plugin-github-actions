@@ -37,6 +37,7 @@ function repositoryNamed(name: string): Repository {
       void mark();
       void tell(repository);
     },
+    () => [...repository.checkouts.keys()].some((project) => atWorkIn.has(project)),
   );
   repositories.set(name, repository);
   return repository;
@@ -92,6 +93,7 @@ function follow(workspace: Workspace): void {
     const repository = repositoryOf(project);
     places.delete(project);
     placed.delete(project);
+    atWorkIn.delete(project);
     if (repository) forget(project, repository);
   }
   for (const [project, root] of now) {
@@ -105,6 +107,8 @@ floon.on("workspace.changed", ({ workspace }) => follow(workspace));
 
 /** The panes of each project that do something, and its branch. */
 let busy = new Map<ProjectId, string>();
+/** The projects with such a pane: an agent may push long before it is done. */
+const atWorkIn = new Set<ProjectId>();
 
 floon.on("workspace.activity", async ({ activity }) => {
   const { workspace } = await floon.now("workspace.changed");
@@ -118,6 +122,11 @@ floon.on("workspace.activity", async ({ activity }) => {
     });
     const now = [activity.branches[id] ?? "", ...works.map(({ id: pane }) => pane)];
     busy.set(id, now.join(" "));
+    if (works.length === 0) atWorkIn.delete(id);
+    else if (!atWorkIn.has(id)) {
+      atWorkIn.add(id);
+      repositoryOf(id)?.hurry();
+    }
     const was = before.get(id)?.split(" ");
     // Another branch, or something ended there: it may have committed or pushed.
     if (!was || (was[0] === now[0] && was.every((pane) => now.includes(pane)))) continue;
@@ -205,6 +214,8 @@ floon.view(VIEW, async ({ project, keep }) => {
   await placed.get(project);
   const at = places.get(project);
   if (!at || "missing" in at) return at?.missing;
+  // Just opened, it is not to wait as long as while nobody saw it.
+  at.repository.hurry();
   await at.repository.ready;
   const open = (keep as typeof keep | undefined)?.<Folds>(() => new Map()) ?? folds.get(project) ?? new Map();
   folds.set(project, open);

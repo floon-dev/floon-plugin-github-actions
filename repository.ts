@@ -44,6 +44,8 @@ export class Repository {
   /** When branches were looked for on their own. */
   #sought = new Map<string, number>();
   #timer?: Timer;
+  /** When it looks next. */
+  #due = Infinity;
   #looking?: Promise<void>;
   #last = 0;
   #after: number[] = [];
@@ -54,6 +56,8 @@ export class Repository {
     private readonly isSeen: () => boolean,
     /** Something changed. */
     private readonly changed: () => void,
+    /** Whether something is at work there that may push. */
+    private readonly isAtWork: () => boolean = () => false,
   ) {
     this.ready = new Promise((resolve) => (this.#isReady = resolve));
   }
@@ -66,6 +70,13 @@ export class Repository {
   /** Looks now, or as soon as it makes sense. */
   look(): void {
     if (!this.#looking) this.#in(Math.max(0, this.#last + APART - Date.now()));
+  }
+
+  /** Somebody sees it now, or works there: does not wait as long as before. */
+  hurry(): void {
+    if (this.#isHeld()) return;
+    const due = Math.max(Date.now(), this.#last + this.#pace());
+    if (!this.#looking && due < this.#due) this.#in(due - Date.now());
   }
 
   /** Something may have been pushed: looks until it shows. */
@@ -131,6 +142,7 @@ export class Repository {
 
   #in(wait: number): void {
     clearTimeout(this.#timer);
+    this.#due = Date.now() + wait;
     this.#timer = setTimeout(() => void this.#start(), wait);
   }
 
@@ -197,8 +209,23 @@ export class Repository {
     }
   }
 
-  /** How long until the next look. */
+  /** How long until the next look: sooner than its pace after a push. */
   #wait(): number {
+    const pace = this.#pace();
+    if (this.#isHeld() || !limits.signedIn) return pace;
+    const pushed = [...this.checkouts.values()].every(({ head }) => this.runs.some((run) => run.head_sha === head));
+    if (pushed) this.#after = [];
+    return Math.min(this.#after.shift() ?? pace, pace);
+  }
+
+  /** Whether GitHub takes no request for now. */
+  #isHeld(): boolean {
+    const until = this.problem instanceof Refused ? this.problem.until : 0;
+    return until > Date.now() || (limits.left < 5 && limits.resets > Date.now());
+  }
+
+  /** How long to leave between two looks, as things are. */
+  #pace(): number {
     const until = this.problem instanceof Refused ? this.problem.until : 0;
     if (until > Date.now()) return until - Date.now() + SECOND;
     // Without a sign-in, GitHub takes 60 requests in an hour.
@@ -206,13 +233,11 @@ export class Repository {
     const seen = this.isSeen();
     const running = this.runs.some(isRunning);
     if (!limits.signedIn) return running && seen ? 2 * MINUTE : 10 * MINUTE;
-    const pushed = [...this.checkouts.values()].every(({ head }) => this.runs.some((run) => run.head_sha === head));
-    if (pushed) this.#after = [];
-    const next = this.#after.shift();
-    if (next) return next;
     if (this.problem) return this.problem instanceof Refused ? 5 * MINUTE : MINUTE;
     if (running) return seen ? 5 * SECOND : 15 * SECOND;
-    return seen ? 30 * SECOND : 3 * MINUTE;
+    // Asked again for what did not change, GitHub does not count it.
+    if (seen) return 15 * SECOND;
+    return this.isAtWork() ? 30 * SECOND : 3 * MINUTE;
   }
 
   /** The commits of what a project has checked out, the latest first. */
