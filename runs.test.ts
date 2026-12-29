@@ -83,6 +83,6 @@ test("jobs of a matrix begin with what differs", () => {
 test("times are short", () => {
   const at = Date.parse("2026-01-01T10:00:00Z");
   const after = (seconds: number) => lasted("2026-01-01T10:00:00Z", null, at + seconds * 1000);
-  expect([after(5), after(200), after(180), after(3900)]).toEqual(["5s", "3m", "3m", "1h 5m"]);
+  expect([after(5), after(200), after(180), after(3900)]).toEqual(["5s", "3m", "3m", "1h 05m"]);
   expect([30, 300, 7200, 200000].map((s) => ago(at, at + s * 1000))).toEqual(["now", "5m ago", "2h ago", "2d ago"]);
 });

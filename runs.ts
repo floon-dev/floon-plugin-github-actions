@@ -122,14 +122,14 @@ export function titlesOf(jobs: Pick<Job, "name">[]): string[] {
   });
 }
 
-/** How long something took, or has taken so far: `45s`, `3m`, `1h 5m`. */
+/** How long something took, or has taken so far: `45s`, `3m`, `1h 05m`. */
 export function lasted(from: string | null, to: string | null, now: number): string | undefined {
   if (!from) return undefined;
   const seconds = Math.max(0, Math.round(((to ? Date.parse(to) : now) - Date.parse(from)) / SECOND));
   if (seconds < 60) return `${seconds}s`;
   const minutes = Math.round(seconds / 60);
   if (minutes < 60) return `${minutes}m`;
-  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+  return `${Math.floor(minutes / 60)}h ${String(minutes % 60).padStart(2, "0")}m`;
 }
 
 /** How long ago something was, in one unit: not to be taken for how long it took. */
