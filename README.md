@@ -8,7 +8,7 @@ See how your commits do on GitHub Actions without leaving
 - **On your projects:** ✗ if the latest commit of the branch failed, and a
   spinner while something runs. Nothing while all is well. Point at it to see
   what failed, click it to open the panel.
-- **The CI panel**, beside Files, Git and DB: the commits of your branch, with
+- **The CI panel**, beside Files, Git and Database: the commits of your branch, with
   their workflows, jobs and steps. A job that failed shows the lines of its
   log that say why. Other branches are below.
 - **Notices:** when a workflow fails on the branch you are on, and when it

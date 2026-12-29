@@ -41,7 +41,7 @@ export function panel(repository: Repository, project: string, folds: Folds): Sh
   const none = repository.runs.length ? "Nothing ran for this branch yet" : "No workflow ran here yet";
   return [
     problem && { type: "text", text: sorry(problem), tone: "warning" },
-    { type: "heading", text: branch },
+    { type: "heading", icon: "branch", text: branch },
     {
       type: "list",
       rows: here.slice(0, MOST_COMMITS).flatMap((commit, index) => ofCommit(at, commit, commit.title, index === 0)),
