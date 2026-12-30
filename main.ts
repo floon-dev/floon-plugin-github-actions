@@ -6,7 +6,7 @@ import { floon, type PluginMark, type ProjectId, type Workspace } from "floon";
 import { rerun, status, why } from "./commands";
 import { repositoryAt } from "./github";
 import { type Checkout, Repository } from "./repository";
-import { hasFailed, isRunning, toneOf, wordsFor } from "./runs";
+import { hasFailed, isIncomplete, lastEnded, wordsFor } from "./runs";
 import { type Folds, panel } from "./view";
 
 const VIEW = "runs";
@@ -158,7 +158,7 @@ async function mark(): Promise<void> {
     for (const project of repository.checkouts.keys()) {
       const [latest] = repository.here(project);
       // A sign says there is something to look at: none while all is well.
-      if (!latest || ["good", "quiet"].includes(latest.tone)) continue;
+      if (!latest || (["good", "quiet"].includes(latest.tone) && !latest.runs.some(isIncomplete))) continue;
       marks.push({ at: { project }, text: wordsFor(latest), tone: latest.tone, sign: true, panel: VIEW });
     }
     for (const commit of repository.commits.slice(0, MOST_MARKED)) {
@@ -182,12 +182,10 @@ async function tell(repository: Repository): Promise<void> {
   heard.add(repository);
   const { notices } = await floon.settings<{ notices: boolean }>();
   const branches = new Set([...repository.checkouts.values()].map(({ branch }) => branch));
-  const seen = new Set<string>();
-  for (const run of repository.runs) {
+  for (const run of lastEnded(repository.runs)) {
+    // How it would have ended is not known: what was before is no news now.
+    if (run.noMachine) continue;
     const of = `${repository.name} ${run.workflow_id} ${run.head_branch}`;
-    const tone = toneOf(run);
-    if (isRunning(run) || !["good", "bad"].includes(tone) || seen.has(of)) continue;
-    seen.add(of);
     const now = { run: `${run.id} ${run.run_attempt}`, failed: hasFailed(run) };
     const before = ended.get(of);
     ended.set(of, now);

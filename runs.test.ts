@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
-import type { Run } from "./github";
-import { ago, commitsOf, elsewhere, lasted, onBranch, stepsOf, titlesOf, toneOf, wordsFor } from "./runs";
+import type { Job, Run } from "./github";
+import {
+  ago, commitsOf, elsewhere, failedSoFar, gotNoMachine, lastEnded, lasted, onBranch, stepsOf, titlesOf, toneOf, wordsFor,
+} from "./runs";
 
 let id = 0;
 const run = (sha: string, name: string, conclusion: string | null, more: Partial<Run> = {}): Run => ({
@@ -31,7 +33,49 @@ test("runs are put by commit, the latest first, and what failed first", () => {
   expect(more).toEqual([]);
   expect([a!.title, a!.tone, wordsFor(a!)]).toEqual(["Change a", "good", "Checks passed"]);
   expect(b!.runs.map(({ name }) => name)).toEqual(["CI", "Lint", "Pages"]);
-  expect([b!.tone, wordsFor(b!)]).toEqual(["bad", "CI failed"]);
+});
+
+test("how it ended counts once all of it did, and what failed until then is told", () => {
+  const of = (...runs: Run[]) => {
+    const [commit] = commitsOf(runs);
+    return [commit!.tone, wordsFor(commit!), failedSoFar(commit!)];
+  };
+  const [failed, passed] = [run("a", "CI", "failure"), run("a", "Pages", "success")];
+  expect(of(failed, passed, run("a", "Release", null))).toEqual(["busy", "Release running, CI failed", 1]);
+  expect(of(failed, run("a", "Deploy", null, { status: "waiting" }))).toEqual(["warning", "Deploy waits for approval, CI failed", 1]);
+  expect(of(failed, passed)).toEqual(["bad", "CI failed", 0]);
+});
+
+test("where there was no machine, it did not fail, and all is not well either", () => {
+  const waited = run("a", "CI", "failure", { noMachine: true });
+  const of = (...runs: Run[]) => {
+    const [commit] = commitsOf(runs);
+    return [commit!.tone, wordsFor(commit!)];
+  };
+  expect(of(waited, run("a", "Pages", "success"))).toEqual(["quiet", "CI got no machine"]);
+  expect(of(waited, run("a", "Release", null))).toEqual(["busy", "Release running"]);
+  expect(of(waited, run("a", "Lint", "failure"))).toEqual(["bad", "Lint failed"]);
+});
+
+test("notices are about the last run of a workflow that came to an end, on each branch", () => {
+  const runs = [
+    run("a", "CI", "failure"),
+    run("a", "Pages", "success"),
+    run("b", "CI", "failure", { noMachine: true }),
+    run("c", "CI", "cancelled"),
+    run("d", "CI", null),
+    run("e", "CI", "success", { head_branch: "fix" }),
+  ];
+  expect(lastEnded(runs).map(({ name, head_sha }) => `${name} ${head_sha}`)).toEqual(["CI e", "CI b", "Pages a"]);
+});
+
+test("a run got no machine if a job never began and none failed", () => {
+  const job = (conclusion: string, runner_id: number, steps: number) =>
+    ({ conclusion, runner_id, status: "completed", steps: Array(steps).fill({}) }) as unknown as Job;
+  const [never, passed, failed] = [job("cancelled", 0, 0), job("success", 7, 16), job("failure", 8, 5)];
+  expect(gotNoMachine([never, passed])).toBe(true);
+  expect(gotNoMachine([never, failed])).toBe(false);
+  expect(gotNoMachine([job("cancelled", 7, 3), passed])).toBe(false);
 });
 
 test("a workflow that ran again counts by its last run", () => {

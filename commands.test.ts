@@ -56,3 +56,12 @@ test("why it failed comes from the logs, and only what failed runs again", async
   expect(changed).toEqual(["runs/2/rerun-failed-jobs: Run the failed jobs of CI again"]);
   repository.close();
 });
+
+test("what got no machine did not fail, and can run again", async () => {
+  const repository = at([run(3, "CI", "failure")]);
+  answers["runs/3/jobs"] = { jobs: [{ id: 9, name: "mac", status: "completed", conclusion: "cancelled", runner_id: 0, steps: [] }] };
+  expect(await status(repository, "p")).toBe('main: CI got no machine, for "Fix it" 5m ago');
+  await expect(why(repository, "p")).rejects.toThrow("Nothing failed. main: CI got no machine");
+  expect(await rerun(repository, "p")).toBe("Running again: CI");
+  repository.close();
+});

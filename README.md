@@ -5,12 +5,14 @@ See how your commits do on GitHub Actions without leaving
 
 - **On your commits:** ✓ or ✗ in the commit history and beside the branch in
   the Git panel. Click one to open the panel.
-- **On your projects:** ✗ if the latest commit of the branch failed, and a
-  spinner while something runs. Nothing while all is well. Point at it to see
-  what failed, click it to open the panel.
+- **On your projects:** a spinner while something runs for the latest commit of
+  the branch, and ✗ if it failed once all is done. Nothing while all is well.
+  Point at it to see what failed, click it to open the panel.
 - **The CI panel**, beside Files, Git and Database: the commits of your branch, with
   their workflows, jobs and steps. A job that failed shows the lines of its
   log that say why. Other branches are below.
+- **No machine is not a failure:** where GitHub had none free for a job and gave
+  up, it says – and "no machine available", though GitHub says that the run failed.
 - **Notices:** when a workflow fails on the branch you are on, and when it
   passes again. Turn them off in the plugin's settings.
 - **In a row's menu** (right-click): open it on GitHub, run failed jobs or all

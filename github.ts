@@ -22,6 +22,11 @@ export interface Run {
   run_started_at: string;
   updated_at: string;
   html_url: string;
+  /**
+   * Not from GitHub, which says such a run failed: none of its jobs did, but
+   * there was no machine for one. See `gotNoMachine`.
+   */
+  noMachine?: boolean;
 }
 
 export interface Step {
@@ -36,6 +41,8 @@ export interface Step {
 export interface Job extends Omit<Step, "number"> {
   id: number;
   html_url: string;
+  /** What it runs on: none while it waits for one. */
+  runner_id?: number | null;
   steps?: Step[];
 }
 

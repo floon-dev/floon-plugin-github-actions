@@ -1,19 +1,23 @@
 import { afterEach, beforeEach, expect, jest, mock, test } from "bun:test";
 
 let runs: unknown[] = [];
+let jobs: unknown[] = [];
 let asked = 0;
+let askedForJobs = 0;
 let signedIn = true;
 /** For how many seconds GitHub takes no more requests. */
 let refuses = 0;
 mock.module("floon", () => ({
   floon: {
-    fetch: async () => {
+    fetch: async (address: string) => {
       asked += 1;
+      const ofJobs = address.includes("/jobs");
+      if (ofJobs) askedForJobs += 1;
       if (refuses) {
         const headers = { "retry-after": String(refuses) };
         return Object.assign(new Response("{}", { status: 429, headers }), { signedIn });
       }
-      return Object.assign(new Response(JSON.stringify({ workflow_runs: runs })), { signedIn });
+      return Object.assign(new Response(JSON.stringify(ofJobs ? { jobs } : { workflow_runs: runs })), { signedIn });
     },
   },
 }));
@@ -28,6 +32,9 @@ const run = (id: number, sha: string, status: string) => {
     conclusion: status === "completed" ? "success" : null, run_attempt: 1, created_at: now, run_started_at: now, updated_at: now, html_url: "",
   };
 };
+
+/** One that GitHub says failed, as one of its jobs, `jobs`, did not pass. */
+const failure = (id: number, sha: string) => ({ ...run(id, sha, "completed"), conclusion: "failure" });
 
 /** Lets time pass, with what is asked in it answered. */
 async function pass(seconds: number): Promise<void> {
@@ -131,5 +138,31 @@ test("when GitHub takes no more requests, opening it waits as long as GitHub say
   refuses = 0;
   await pass(10);
   expect(asked - before).toBeGreaterThan(0);
+  repository.close();
+});
+
+test("one that only got no machine is never told as failed, and is looked into once", async () => {
+  jobs = [
+    { id: 1, name: "mac", status: "completed", conclusion: "cancelled", runner_id: 0, steps: [] },
+    { id: 2, name: "linux", status: "completed", conclusion: "success", runner_id: 7, steps: [{}] },
+  ];
+  runs = [failure(3, "new"), failure(2, "old")];
+  const told: unknown[] = [];
+  const repository: InstanceType<typeof Repository> = new Repository("a/b", () => true, () => {
+    told.push(repository.commits[0]?.tone);
+  });
+  repository.checkouts.set("p", { branch: "main", head: "new" });
+  askedForJobs = 0;
+  repository.look();
+  await pass(60);
+  expect(new Set(told)).toEqual(new Set(["quiet"]));
+  expect(repository.commits.map(({ tone }) => tone)).toEqual(["quiet", "quiet"]);
+  expect(askedForJobs).toBe(2);
+  // Run again, it is what it is then.
+  jobs = [{ id: 3, name: "mac", status: "completed", conclusion: "failure", runner_id: 8, steps: [{}] }];
+  runs = [{ ...failure(3, "new"), run_attempt: 2 }, failure(2, "old")];
+  await pass(20);
+  expect(repository.commits.map(({ tone }) => tone)).toEqual(["bad", "quiet"]);
+  expect(askedForJobs).toBe(3);
   repository.close();
 });

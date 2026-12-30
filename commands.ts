@@ -1,10 +1,10 @@
 // What the commands answer, about the latest commit of the branch checked out:
 // for the user, and for an agent that asks in a terminal.
 
-import { change, jobsOf, logOf } from "./github";
+import { type Run, change, jobsOf, logOf } from "./github";
 import { reason } from "./log";
 import type { Checkout, Repository } from "./repository";
-import { type Commit, ago, hasFailed, titlesOf, toneOf, wordsFor } from "./runs";
+import { type Commit, ago, hasFailed, isIncomplete, titlesOf, wordsFor } from "./runs";
 import { sorry } from "./view";
 
 /** Failed jobs whose logs are read. */
@@ -30,22 +30,22 @@ export async function status(repository: Repository, project: string): Promise<s
   return wordsOf(await here(repository, project), repository.checkouts.get(project) ?? {});
 }
 
-/** The runs that failed, or says why there is none. */
-async function failed(repository: Repository, project: string) {
+/** The runs that `failed`, or says why there is none. */
+async function those(failed: (run: Run) => boolean, repository: Repository, project: string): Promise<Run[]> {
   const commits = await here(repository, project);
-  const runs = commits[0]?.runs.filter(hasFailed) ?? [];
+  const runs = commits[0]?.runs.filter(failed) ?? [];
   if (!runs.length) throw new Error(`Nothing failed. ${wordsOf(commits, repository.checkouts.get(project) ?? {})}`);
   return runs;
 }
 
 /** Why the jobs failed, by the lines of their logs that say it. */
 export async function why(repository: Repository, project: string): Promise<{ message: string; copy: string }> {
-  const runs = await failed(repository, project);
+  const runs = await those(hasFailed, repository, project);
   const jobs = await Promise.all(
     runs.map(async (run) => {
       const jobs = await jobsOf(repository.name, run.id);
       const titles = titlesOf(jobs);
-      return jobs.map((job, at) => ({ job, title: `${run.name} › ${titles[at]}` })).filter(({ job }) => toneOf(job) === "bad");
+      return jobs.map((job, at) => ({ job, title: `${run.name} › ${titles[at]}` })).filter(({ job }) => hasFailed(job));
     }),
   );
   const all = jobs.flat();
@@ -61,9 +61,9 @@ export async function why(repository: Repository, project: string): Promise<{ me
   return { message: `Failed: ${names}`, copy: texts.join("\n\n") || runs.map(({ html_url }) => html_url).join("\n") };
 }
 
-/** Runs again what failed. floon asks the user before each. */
+/** Runs again what failed or got no machine. floon asks the user before each. */
 export async function rerun(repository: Repository, project: string): Promise<string> {
-  const runs = await failed(repository, project);
+  const runs = await those(isIncomplete, repository, project);
   for (const { id, name } of runs) {
     await change(repository.name, `runs/${id}/rerun-failed-jobs`, `Run the failed jobs of ${name} again`);
   }

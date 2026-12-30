@@ -3,7 +3,7 @@
 
 import { type Job, type Run, Refused, jobsOf, limits, logOf, runsOf } from "./github";
 import { reason } from "./log";
-import { type Commit, commitsOf, isRunning, onBranch } from "./runs";
+import { type Commit, commitsOf, gotNoMachine, hasFailed, isRunning, lastEnded, onBranch } from "./runs";
 
 const SECOND = 1000;
 const MINUTE = 60 * SECOND;
@@ -14,6 +14,8 @@ const APART = 2 * SECOND;
 /** How many runs are kept of each branch checked out, and of all others. */
 const MOST_HERE = 60;
 const MOST_ELSEWHERE = 100;
+/** How many of the latest runs that failed are looked into. */
+const MOST_JUDGED = 12;
 
 /** What of a repository a project has checked out. */
 export interface Checkout {
@@ -41,6 +43,8 @@ export class Repository {
   /** By run, with how the run was then. */
   #jobs = new Map<number, { of: string; jobs?: Job[] }>();
   #whys = new Map<number, Why>();
+  /** By run that failed, whether it only got no machine, and in which attempt. */
+  #judged = new Map<number, { attempt: number; noMachine: boolean }>();
   /** When branches were looked for on their own. */
   #sought = new Map<string, number>();
   #timer?: Timer;
@@ -94,9 +98,14 @@ export class Repository {
     return this.#start();
   }
 
+  /** What the jobs of a run are fetched for: again once this is another. */
+  #stateOf(run: Run): string {
+    return `${run.run_attempt} ${run.status} ${isRunning(run) ? this.#last : ""}`;
+  }
+
   /** The jobs of a run; undefined while they are fetched. */
   jobs(run: Run): Job[] | undefined {
-    const of = `${run.run_attempt} ${run.status} ${isRunning(run) ? this.#last : ""}`;
+    const of = this.#stateOf(run);
     const known = this.#jobs.get(run.id);
     // What could not be fetched is tried again with the next look.
     if (known?.of !== of && known?.of !== `failed ${this.#last}`) {
@@ -167,6 +176,8 @@ export class Repository {
       }
       await this.#seek();
       this.known = true;
+      // Before anybody is told that it failed.
+      await this.#judge(this.#told());
       this.problem = undefined;
     } catch (error) {
       if (!(error instanceof Refused)) console.error(`${this.name}:`, error);
@@ -174,6 +185,52 @@ export class Repository {
     }
     this.#isReady();
     this.changed();
+    // The others matter less: not at the cost of the few requests without a sign-in.
+    const others = this.#unjudged(this.runs.filter(hasFailed).slice(0, MOST_JUDGED));
+    if (limits.signedIn && !this.problem && others.length) void this.#fetch(() => this.#judge(others));
+  }
+
+  /** The runs that marks and notices are about. */
+  #told(): Run[] {
+    const latest = [...this.checkouts.keys()].flatMap((project) => this.here(project)[0]?.runs ?? []);
+    const branches = new Set([...this.checkouts.values()].map(({ branch }) => branch));
+    const ended = lastEnded(this.runs).filter((run) => branches.has(run.head_branch ?? undefined));
+    return [...new Set([...latest, ...ended])];
+  }
+
+  /** Those that failed of which it is not known whether they only got no machine. */
+  #unjudged(runs: Run[]): Run[] {
+    return runs.filter((run) => run.conclusion === "failure" && this.#judged.get(run.id)?.attempt !== run.run_attempt);
+  }
+
+  /** Finds out which of `runs` only got no machine: their jobs say it, and never change. */
+  async #judge(runs: Run[]): Promise<void> {
+    const unjudged = this.#unjudged(runs);
+    if (!unjudged.length) return;
+    await Promise.all(
+      unjudged.map(async (run) => {
+        let noMachine = false;
+        try {
+          const jobs = await jobsOf(this.name, run.id);
+          this.#jobs.set(run.id, { of: this.#stateOf(run), jobs });
+          noMachine = gotNoMachine(jobs);
+        } catch (error) {
+          // It may be asked later. Else it stays as GitHub says.
+          if (!(error instanceof Refused) || error.until) throw error;
+        }
+        this.#judged.set(run.id, { attempt: run.run_attempt, noMachine });
+      }),
+    );
+    this.#put(this.runs);
+  }
+
+  /** Has `runs` as what is known, with what was found out of them. */
+  #put(runs: Run[]): void {
+    this.runs = runs.map((run) => {
+      const judged = this.#judged.get(run.id);
+      return judged?.noMachine && judged.attempt === run.run_attempt && !isRunning(run) ? { ...run, noMachine: true } : run;
+    });
+    this.commits = commitsOf(this.runs);
   }
 
   /** Keeps `runs`, in place of what was known of them. */
@@ -181,14 +238,15 @@ export class Repository {
     const all = new Map([...this.runs, ...runs].map((run) => [run.id, run]));
     const here = new Set([...this.checkouts.values()].map(({ branch }) => branch));
     const kept = new Map<string | undefined, number>();
-    this.runs = [...all.values()].sort((a, b) => b.id - a.id).filter(({ head_branch: branch }) => {
+    const latest = [...all.values()].sort((a, b) => b.id - a.id).filter(({ head_branch: branch }) => {
       const of = branch && here.has(branch) ? branch : undefined;
       const count = (kept.get(of) ?? 0) + 1;
       kept.set(of, count);
       return count <= (of ? MOST_HERE : MOST_ELSEWHERE);
     });
-    this.commits = commitsOf(this.runs);
+    this.#put(latest);
     for (const id of this.#jobs.keys()) if (!all.has(id)) this.#jobs.delete(id);
+    for (const id of this.#judged.keys()) if (!all.has(id)) this.#judged.delete(id);
   }
 
   /**

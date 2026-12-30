@@ -8,8 +8,11 @@ import {
   type Commit,
   ago,
   elsewhere,
+  failedSoFar,
   hasFailed,
+  isIncomplete,
   isRunning,
+  lacksMachine,
   lasted,
   stepsOf,
   titlesOf,
@@ -18,6 +21,9 @@ import {
 
 const MOST_COMMITS = 12;
 const MOST_BRANCHES = 8;
+
+/** Of what GitHub gave up on, as none was free. */
+const NO_MACHINE = "no machine available";
 
 const goTo = (address: string): Action => () => ({ open: address });
 
@@ -82,9 +88,11 @@ function ofCommit(at: Panel, commit: Commit, title: string, isLatest: boolean): 
   // A workflow alone says no more than its commit.
   const [only, ...more] = commit.runs;
   const alone = more.length === 0 ? only : undefined;
+  // While something runs, its sign says that: what failed already is told beside it.
+  const failed = failedSoFar(commit);
   const row: Row = {
     title,
-    detail: ago(commit.at, Date.now()),
+    ...(failed ? { detail: `${failed} failed`, detail_tone: "bad" } : { detail: ago(commit.at, Date.now()) }),
     status: commit.tone,
     ...folds,
     actions: {
@@ -99,11 +107,13 @@ function ofCommit(at: Panel, commit: Commit, title: string, isLatest: boolean): 
 
 function ofRun(at: Panel, run: Run, isLatest: boolean): Row[] {
   const { repository } = at;
-  const folds = fold(at, `run ${run.id}`, isLatest && (hasFailed(run) || run.status === "in_progress"));
+  const folds = fold(at, `run ${run.id}`, isLatest && (isIncomplete(run) || run.status === "in_progress"));
   const from = run.event === "push" ? "" : ` · ${run.event.replaceAll("_", " ")}`;
+  // Once open, the job without one says it.
+  const ended = run.noMachine && !folds.expanded ? NO_MACHINE : took(run, run.run_started_at, run.updated_at);
   const row: Row = {
     title: run.name + from,
-    detail: took(run, run.run_started_at, run.updated_at),
+    detail: ended,
     status: toneOf(run),
     level: 1,
     ...folds,
@@ -120,15 +130,15 @@ function ofJobs(at: Panel, run: Run, isLatest: boolean, level: number): Row[] {
   const named = jobs.map((job, at) => ({ job, title: titles[at]! }));
   // What failed first; else as the workflow has them.
   named.sort((a, b) => Number(hasFailed(b.job)) - Number(hasFailed(a.job)));
-  return named.flatMap(({ job, title }) => ofJob(at, job, title, isLatest, level));
+  return named.flatMap(({ job, title }) => ofJob(at, job, title, isLatest, level, run.noMachine));
 }
 
-function ofJob(at: Panel, job: Job, title: string, isLatest: boolean, level: number): Row[] {
+function ofJob(at: Panel, job: Job, title: string, isLatest: boolean, level: number, noMachine = false): Row[] {
   const { repository } = at;
   const folds = fold(at, `job ${job.id}`, isLatest && (hasFailed(job) || job.status === "in_progress"));
   const row: Row = {
     title,
-    detail: took(job, job.started_at, job.completed_at),
+    detail: noMachine && lacksMachine(job) ? NO_MACHINE : took(job, job.started_at, job.completed_at),
     status: toneOf(job),
     level,
     ...folds,
@@ -172,7 +182,7 @@ function changes(repository: Repository, run: Run): Record<string, Action> {
   const at = `runs/${run.id}`;
   if (isRunning(run)) return { "Cancel it": changed(repository, `${at}/cancel`, `Cancel ${run.name}`) };
   return {
-    ...(hasFailed(run) && {
+    ...(isIncomplete(run) && {
       "Run failed jobs again": changed(repository, `${at}/rerun-failed-jobs`, `Run the failed jobs of ${run.name} again`),
     }),
     "Run all jobs again": changed(repository, `${at}/rerun`, `Run ${run.name} again`),

@@ -19,22 +19,48 @@ export interface Commit {
 const FAILED = new Set(["failure", "timed_out", "startup_failure"]);
 const WAITING = new Set(["queued", "pending", "requested"]);
 
+/** What says how a run, a job or a step stands. */
+type Standing = Pick<Step, "status" | "conclusion"> & Pick<Run, "noMachine">;
+
 /** How a run, a job or a step stands. */
-export function toneOf({ status, conclusion }: Pick<Step, "status" | "conclusion">): PluginTone {
+export function toneOf({ status, conclusion, noMachine }: Standing): PluginTone {
   if (status === "waiting" || conclusion === "action_required") return "warning";
   if (status !== "completed") return WAITING.has(status) ? "plain" : "busy";
   if (conclusion === "success") return "good";
+  if (noMachine) return "quiet";
   return FAILED.has(conclusion ?? "") ? "bad" : "quiet";
 }
 
 export const isRunning = ({ status }: Pick<Run, "status">): boolean => status !== "completed";
-export const hasFailed = (one: Pick<Step, "status" | "conclusion">): boolean => toneOf(one) === "bad";
+export const hasFailed = (one: Standing): boolean => toneOf(one) === "bad";
+/** Whether part of a run is to do again. */
+export const isIncomplete = (run: Run): boolean => hasFailed(run) || !!run.noMachine;
+
+/** Whether GitHub gave up on a job before it began, as no machine was free. */
+export const lacksMachine = ({ conclusion, runner_id, steps }: Job): boolean =>
+  conclusion === "cancelled" && !runner_id && !steps?.length;
+
+/** Whether a run that GitHub says failed, with these jobs, only got no machine. */
+export const gotNoMachine = (jobs: Job[]): boolean => !jobs.some(hasFailed) && jobs.some(lacksMachine);
 
 /** A run that waits still counts as under way for its commit. */
 const toneOfRun = (run: Run): PluginTone => (WAITING.has(run.status) ? "busy" : toneOf(run));
 
 const FIRST: PluginTone[] = ["bad", "warning", "busy", "good", "quiet", "plain"];
-const worst = (tones: PluginTone[]): PluginTone => FIRST.find((tone) => tones.includes(tone)) ?? "quiet";
+/** What is not at its end yet, what waits for the user first. */
+const UNFINISHED: PluginTone[] = ["warning", "busy"];
+
+/** How a commit stands: how it ended counts once all of it did. */
+function toneFor(runs: Run[]): PluginTone {
+  const tones = new Set(runs.map(toneOfRun));
+  // Not all is well while something could not run.
+  const ends = runs.some(({ noMachine }) => noMachine) ? FIRST.filter((tone) => tone !== "good") : FIRST;
+  return [...UNFINISHED, ...ends].find((tone) => tones.has(tone)) ?? "quiet";
+}
+
+/** How many runs of a commit failed while others are not at their end yet. */
+export const failedSoFar = ({ runs, tone }: Commit): number =>
+  UNFINISHED.includes(tone) ? runs.filter(hasFailed).length : 0;
 
 /** The commits `runs` are of, the latest first. */
 export function commitsOf(runs: Run[]): Commit[] {
@@ -57,9 +83,19 @@ export function commitsOf(runs: Run[]): Commit[] {
   const rank = (run: Run): number => FIRST.indexOf(toneOfRun(run));
   for (const commit of commits.values()) {
     commit.runs.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
-    commit.tone = worst(commit.runs.map(toneOfRun));
+    commit.tone = toneFor(commit.runs);
   }
   return [...commits.values()].sort((a, b) => b.at - a.at);
+}
+
+/** The run of each workflow and branch that passed, failed or got no machine last. */
+export function lastEnded(runs: Run[]): Run[] {
+  const last = new Map<string, Run>();
+  for (const run of runs.toSorted((a, b) => b.id - a.id)) {
+    const of = `${run.workflow_id} ${run.head_branch}`;
+    if (!last.has(of) && (toneOf(run) === "good" || isIncomplete(run))) last.set(of, run);
+  }
+  return [...last.values()];
 }
 
 /** Those of a branch, or of the commit checked out, the latest first. */
@@ -81,20 +117,26 @@ export function elsewhere(commits: Commit[], here: Commit[]): [branch: string, C
   return others;
 }
 
+/** Runs by the name of the only one, or by how many there are. */
+const named = (runs: Run[]): string => (runs.length === 1 ? runs[0]!.name : String(runs.length));
+
 /** In a few words how a commit does. */
-export function wordsFor({ runs, tone }: Commit): string {
+export function wordsFor(commit: Commit): string {
+  const { runs, tone } = commit;
   const same = runs.filter((run) => toneOfRun(run) === tone);
-  const which = same.length === 1 ? same[0]!.name : String(same.length);
+  const failed = failedSoFar(commit) ? `, ${named(runs.filter(hasFailed))} failed` : "";
+  const waiting = runs.filter(({ noMachine }) => noMachine);
   switch (tone) {
     case "bad":
-      return `${which} failed`;
+      return `${named(same)} failed`;
     case "warning":
-      return `${which} ${same.length === 1 ? "waits" : "wait"} for approval`;
+      return `${named(same)} ${same.length === 1 ? "waits" : "wait"} for approval${failed}`;
     case "busy":
-      return `${which} running`;
+      return `${named(same)} running${failed}`;
     case "good":
       return "Checks passed";
     default:
+      if (waiting.length) return `${named(waiting)} got no machine`;
       return runs.every(({ conclusion }) => conclusion === "skipped") ? "Skipped" : "Cancelled";
   }
 }
